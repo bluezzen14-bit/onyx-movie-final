@@ -8,7 +8,6 @@ plugins {
 android {
     namespace = "com.example.onyx_movies"
     compileSdk = 34
-    ndkVersion = "25.1.8937393"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
