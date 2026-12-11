@@ -1,0 +1,31 @@
+name: onyx_movies
+description: Onyx Movies - Bujjuko Clone with iOS 27 Liquid Glass
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.2.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: ^2.32.0
+  firebase_auth: ^4.19.0
+  firebase_database: ^10.5.7
+  firebase_storage: ^11.7.0
+  shared_preferences: ^2.2.3
+  video_player: ^2.9.2
+  image_picker: ^1.1.2
+  file_picker: ^8.0.0
+  dio: ^5.4.1
+  path_provider: ^2.1.2
+  permission_handler: ^11.3.0
+  share_plus: ^8.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.1
+
+flutter:
+  uses-material-design: true
