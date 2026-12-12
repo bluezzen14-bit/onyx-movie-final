@@ -291,7 +291,6 @@ class _HomePageState extends State<HomePage> {
     return SafeArea(
       child: Column(
         children: [
-          // iOS 27 Liquid Glass Search Bar + Notifications + Downloads
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
             child: Row(
@@ -353,13 +352,11 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
-
           Expanded(
             child: _allItems.isEmpty
                 ? const Center(child: IPhoneLoader(size: 26))
                 : ListView(
                     children: [
-                      // Center 7-item Banner
                       SizedBox(
                         height: 360,
                         child: PageView.builder(
@@ -649,7 +646,6 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ),
                             ),
-                            // VJ name in the upper-right corner
                             Positioned(
                               top: 5,
                               right: 5,
@@ -1072,7 +1068,6 @@ class _PlayerPageState extends State<PlayerPage> {
           style: const TextStyle(fontSize: 15),
         ),
         actions: [
-          // Cast Feature Button
           IconButton(
             tooltip: 'Cast to TV / External Player',
             icon: const Icon(Icons.cast_rounded, color: kYellow),
