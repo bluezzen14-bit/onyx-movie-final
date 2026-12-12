@@ -1,605 +1,677 @@
-import 'dart:io';
 import 'dart:ui';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:video_player/video_player.dart';
-import 'package:dio/dio.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'main.dart';
-import 'admin_panel.dart';
 
-Map<String, dynamic>? asMap(dynamic v) {
-  if (v is Map) {
-    return v.map((k, val) => MapEntry(k.toString(), val));
-  }
-  return null;
-}
-
-class DownloadTask {
+class MovieItem {
   final String id;
   final String title;
   final String vj;
-  double progress;
-  int receivedBytes;
-  int totalBytes;
-  bool completed;
-  String filePath;
+  final String genre;
+  final String year;
+  final String type; // 'Movie' or 'Series'
+  final String region;
+  final String posterUrl;
 
-  DownloadTask({
+  const MovieItem({
     required this.id,
     required this.title,
     required this.vj,
-    this.progress = 0,
-    this.receivedBytes = 0,
-    this.totalBytes = 0,
-    this.completed = false,
-    this.filePath = '',
+    required this.genre,
+    required this.year,
+    required this.type,
+    required this.region,
+    required this.posterUrl,
   });
 }
 
-class DownloadManager {
-  static final ValueNotifier<List<DownloadTask>> tasks =
-      ValueNotifier<List<DownloadTask>>([]);
+class DownloadTaskItem {
+  final String title;
+  final String subtitle;
+  final String sizeText;
+  final double progress;
+  bool isPaused;
 
-  static Future<void> startDownload(
-    BuildContext context,
-    String id,
-    Map<String, dynamic> item,
-  ) async {
-    final url = (item['videoUrl'] ?? '').toString().trim();
-    if (url.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No video file attached to this title')),
-      );
-      return;
-    }
-
-    await [
-      Permission.storage,
-      Permission.videos,
-      Permission.notification,
-    ].request();
-
-    final prefs = await SharedPreferences.getInstance();
-    final saveToGallery = prefs.getBool('saveToGallery') ?? true;
-
-    Directory targetDir;
-    if (saveToGallery && Platform.isAndroid) {
-      targetDir = Directory('/storage/emulated/0/Download/Onyx Movies');
-    } else {
-      final appDir = await getApplicationDocumentsDirectory();
-      targetDir = Directory('${appDir.path}/Onyx Movies');
-    }
-
-    if (!await targetDir.exists()) {
-      await targetDir.create(recursive: true);
-    }
-
-    final safeTitle = (item['title'] ?? 'video')
-        .toString()
-        .replaceAll(RegExp(r'[^\w\s-]'), '')
-        .trim();
-    final savePath = '${targetDir.path}/$safeTitle.mp4';
-
-    final task = DownloadTask(
-      id: id,
-      title: (item['title'] ?? 'Movie').toString(),
-      vj: (item['vj'] ?? 'VJ').toString(),
-      filePath: savePath,
-    );
-
-    tasks.value = [...tasks.value.where((t) => t.id != id), task];
-
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Downloading "${task.title}"...')),
-      );
-    }
-
-    try {
-      await Dio().download(
-        url,
-        savePath,
-        onReceiveProgress: (received, total) {
-          task.receivedBytes = received;
-          task.totalBytes = total > 0 ? total : received;
-          task.progress = total > 0 ? received / total : 0.5;
-          tasks.value = [...tasks.value];
-        },
-      );
-      task.completed = true;
-      task.progress = 1.0;
-      tasks.value = [...tasks.value];
-    } catch (e) {
-      tasks.value = tasks.value.where((t) => t.id != id).toList();
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Download failed: $e')),
-        );
-      }
-    }
-  }
+  DownloadTaskItem({
+    required this.title,
+    required this.subtitle,
+    required this.sizeText,
+    required this.progress,
+    this.isPaused = true,
+  });
 }
 
-class MainNav extends StatefulWidget {
-  final String email;
-  final bool isAdmin;
-
-  const MainNav({super.key, required this.email, required this.isAdmin});
+class OnyxUserPanel extends StatefulWidget {
+  const OnyxUserPanel({super.key});
 
   @override
-  State<MainNav> createState() => _MainNavState();
+  State<OnyxUserPanel> createState() => _OnyxUserPanelState();
 }
 
-class _MainNavState extends State<MainNav> {
-  int _idx = 0;
+class _OnyxUserPanelState extends State<OnyxUserPanel> {
+  int _bottomIndex = 0;
+  int _topCategoryIndex = 0; // 0: All, 1: Movies, 2: Series
+  int _heroPage = 0;
+  int _filterSubTab = 0; // 0: VJ CATEGORY, 1: GENRE, 2: REGIONS
+  int _downloadSubTab = 0; // 0: In Progress, 1: Completed, 2: Failed
+  bool _isLoading = false;
+  bool _saveInGallery = false;
+  String? _selectedFilterValue;
+
+  final Set<String> _watchlistIds = {};
+
+  final List<MovieItem> _catalog = const [
+    MovieItem(
+      id: '1',
+      title: 'PSYCHOKINESIS',
+      vj: 'VJ JUNIOR',
+      genre: 'Action, Comedy, Fantasy',
+      year: '2018',
+      type: 'Movie',
+      region: 'Korean',
+      posterUrl: 'https://picsum.photos/seed/onyxhero/600/900',
+    ),
+    MovieItem(
+      id: '2',
+      title: 'The Legend of 1900',
+      vj: 'VJ ULIO',
+      genre: 'Drama, Music',
+      year: '2024',
+      type: 'Movie',
+      region: 'Hollywood',
+      posterUrl: 'https://picsum.photos/seed/onyx1/400/600',
+    ),
+    MovieItem(
+      id: '3',
+      title: 'Drishyam 3',
+      vj: 'VJ ULIO',
+      genre: 'Thriller, Crime',
+      year: '2026',
+      type: 'Movie',
+      region: 'Indian',
+      posterUrl: 'https://picsum.photos/seed/onyx2/400/600',
+    ),
+    MovieItem(
+      id: '4',
+      title: 'Ghost Train',
+      vj: 'VJ EMMY',
+      genre: 'Horror, Mystery',
+      year: '2025',
+      type: 'Movie',
+      region: 'Korean',
+      posterUrl: 'https://picsum.photos/seed/onyx3/400/600',
+    ),
+    MovieItem(
+      id: '5',
+      title: 'Midnight Seoul',
+      vj: 'VJ IVO',
+      genre: 'Drama, Romance',
+      year: '2026',
+      type: 'Series',
+      region: 'Korean',
+      posterUrl: 'https://picsum.photos/seed/onyx4/400/600',
+    ),
+    MovieItem(
+      id: '6',
+      title: 'Shadow Protocol',
+      vj: 'VJ SHAO KHAN',
+      genre: 'Action, Thriller',
+      year: '2026',
+      type: 'Series',
+      region: 'Chinese',
+      posterUrl: 'https://picsum.photos/seed/onyx5/400/600',
+    ),
+    MovieItem(
+      id: '7',
+      title: 'Blooming Crown',
+      vj: 'VJ HD',
+      genre: 'Romance, Fantasy',
+      year: '2025',
+      type: 'Series',
+      region: 'Korean',
+      posterUrl: 'https://picsum.photos/seed/onyx6/400/600',
+    ),
+  ];
+
+  final List<String> _vjs = const [
+    'VJ JUNIOR', 'VJ EMMY', 'VJ ICE P',
+    'VJ JULIO', 'VJ JINGO', 'VJ SOUL',
+    'VJ ASHIM', 'VJ BANKS', 'VJ BAROS',
+    'VJ BONNY', 'VJ CABS', 'VJ CB',
+    'VJ DAN DE', 'VJ EDDY', 'VJ FREDY',
+    'VJ HAM', 'VJ HD', 'VJ HEAVY K',
+    'VJ HENRICO', 'VJ ISMA K', 'VJ ISMA PRO',
+    'VJ IVO', 'VJ JIMMY', 'VJ JOVAN',
+    'VJ JUMPERS', 'VJ KALI', 'VJ KEVIN',
+  ];
+
+  final List<String> _genres = const [
+    'ACTION', 'COMEDY', 'DRAMA',
+    'HORROR', 'THRILLER', 'ROMANCE',
+    'SCI-FI', 'FANTASY', 'ANIMATION',
+  ];
+
+  final List<String> _regions = const [
+    'HOLLYWOOD', 'INDIAN', 'KOREAN',
+    'CHINESE', 'UGANDAN', 'NIGERIAN',
+  ];
+
+  final List<DownloadTaskItem> _downloads = [
+    DownloadTaskItem(
+      title: 'Carrie - Episode 4',
+      subtitle: 'Episode 4: DRAMATIC ARTS',
+      sizeText: '639.5 KB / 812.1 MB',
+      progress: 0.02,
+    ),
+    DownloadTaskItem(
+      title: 'You+Me - Against the World',
+      subtitle: 'Full Movie • VJ Junior',
+      sizeText: '1.3 MB / 2.1 GB',
+      progress: 0.02,
+    ),
+    DownloadTaskItem(
+      title: 'Rise of the Footsoldier: Retribution',
+      subtitle: 'Full Movie • VJ Emmy',
+      sizeText: '2.2 MB / 1.7 GB',
+      progress: 0.02,
+    ),
+  ];
+
+  Future<void> _triggerIPhoneLoader([String? label]) async {
+    setState(() => _isLoading = true);
+    await Future.delayed(const Duration(milliseconds: 650));
+    if (mounted) setState(() => _isLoading = false);
+  }
+
+  void _toggleWatchlist(MovieItem item) {
+    setState(() {
+      if (_watchlistIds.contains(item.id)) {
+        _watchlistIds.remove(item.id);
+      } else {
+        _watchlistIds.add(item.id);
+      }
+    });
+  }
+
+  void _openPlayerSheet(MovieItem item) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: SkyGlassBox(
+          borderRadius: 24,
+          padding: const EdgeInsets.all(20),
+          blur: 20,
+          opacity: 0.24,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0EA5E9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      item.vj,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(item.posterUrl, fit: BoxFit.cover),
+                      Container(color: const Color(0xFF031122).withOpacity(0.45)),
+                      const Center(
+                        child: CupertinoActivityIndicator(
+                          radius: 16,
+                          color: Color(0xFF7DD3FC),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                item.title,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '${item.genre} • ${item.year}',
+                style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0EA5E9),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        setState(() {
+                          _downloads.insert(
+                            0,
+                            DownloadTaskItem(
+                              title: item.title,
+                              subtitle: '${item.type} • ${item.vj}',
+                              sizeText: '0.0 MB / 1.4 GB',
+                              progress: 0.05,
+                              isPaused: false,
+                            ),
+                          );
+                          _bottomIndex = 3;
+                        });
+                      },
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('Download MP4'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SkyGlassBox(
+                    borderRadius: 12,
+                    child: IconButton(
+                      icon: const Icon(Icons.cast_rounded, color: Color(0xFF7DD3FC)),
+                      onPressed: () {},
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const HomePage(),
-      const CatalogListPage(contentType: 'movie', pageTitle: 'Movies'),
-      const CatalogListPage(contentType: 'series', pageTitle: 'Series'),
-      const DownloadPage(),
-      ProfilePage(email: widget.email, isAdmin: widget.isAdmin),
+      _buildHomeTab(),
+      _buildFilterTab(),
+      _buildWatchlistTab(),
+      _buildDownloadsTab(),
+      _buildAccountTab(),
     ];
 
     return Scaffold(
-      body: pages[_idx],
-      bottomNavigationBar: Container(
-        color: const Color(0xFF0A364B),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
+      extendBody: true,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF0A2E52),
+              Color(0xFF061B34),
+              Color(0xFF031020),
+            ],
+          ),
+        ),
+        child: Stack(
           children: [
-            _navItem(0, Icons.home_rounded, 'Home'),
-            _navItem(1, Icons.movie_creation_outlined, 'Movies'),
-            _navItem(2, Icons.live_tv_rounded, 'Series'),
-            _navItem(3, Icons.download_for_offline_outlined, 'Download'),
-            _navItem(4, Icons.person_outline, 'Profile'),
+            pages[_bottomIndex],
+            if (_isLoading)
+              const IPhoneLoadingOverlay(message: 'Loading Onyx...'),
           ],
         ),
       ),
+      bottomNavigationBar: _buildTransparentBottomNav(),
     );
   }
 
-  Widget _navItem(int i, IconData icon, String label) {
-    final active = _idx == i;
-    return GestureDetector(
-      onTap: () => setState(() => _idx = i),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? kYellow.withValues(alpha: 0.18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: active ? kYellow : Colors.white60, size: 22),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                color: active ? kYellow : Colors.white60,
-                fontSize: 10,
-                fontWeight: active ? FontWeight.bold : FontWeight.normal,
+  Widget _buildTransparentBottomNav() {
+    final navItems = [
+      (Icons.home_outlined, Icons.home_rounded, 'Home'),
+      (Icons.grid_view_outlined, Icons.grid_view_rounded, 'Filter'),
+      (Icons.bookmark_border_rounded, Icons.bookmark_rounded, 'Watchlist'),
+      (Icons.download_outlined, Icons.download_rounded, 'Downloads'),
+      (Icons.person_outline_rounded, Icons.person_rounded, 'Account'),
+    ];
+
+    return ClipRRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          padding: const EdgeInsets.only(top: 8, bottom: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF07223E).withOpacity(0.72),
+            border: Border(
+              top: BorderSide(
+                color: const Color(0xFF7DD3FC).withOpacity(0.25),
+                width: 0.8,
               ),
             ),
-          ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: List.generate(navItems.length, (i) {
+              final active = _bottomIndex == i;
+              final color = active ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  setState(() => _bottomIndex = i);
+                  _triggerIPhoneLoader();
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(active ? navItems[i].$2 : navItems[i].$1, color: color, size: 23),
+                    const SizedBox(height: 3),
+                    Text(
+                      navItems[i].$3,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 11,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ),
         ),
       ),
     );
   }
-}
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  // TAB 1: HOME (Matches Screenshot 1 with Sky Blue Transparent Glass)
+  Widget _buildHomeTab() {
+    final movies = _catalog.where((m) => m.type == 'Movie').toList();
+    final series = _catalog.where((m) => m.type == 'Series').toList();
+    final heroList = _catalog.take(5).toList();
 
-  @override
-  State<HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<HomePage> {
-  List<MapEntry<String, Map<String, dynamic>>> _allItems = [];
-  List<String> _favs = [];
-  int _bannerIndex = 0;
-  final PageController _bannerCtrl = PageController();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadFavs();
-    FirebaseDatabase.instance.ref('movies').onValue.listen((event) {
-      final raw = asMap(event.snapshot.value);
-      if (raw == null || !mounted) return;
-      final list = <MapEntry<String, Map<String, dynamic>>>[];
-      for (final e in raw.entries) {
-        final m = asMap(e.value);
-        if (m != null) list.add(MapEntry(e.key, m));
-      }
-      list.sort((a, b) {
-        final ta = (a.value['createdAt'] ?? 0) as num;
-        final tb = (b.value['createdAt'] ?? 0) as num;
-        return tb.compareTo(ta);
-      });
-      setState(() => _allItems = list);
-    });
-  }
-
-  Future<void> _loadFavs() async {
-    final p = await SharedPreferences.getInstance();
-    if (mounted) setState(() => _favs = p.getStringList('favs') ?? []);
-  }
-
-  Future<void> _toggleFav(String id) async {
-    final p = await SharedPreferences.getInstance();
-    final updated = [..._favs];
-    if (updated.contains(id)) {
-      updated.remove(id);
-    } else {
-      updated.add(id);
-    }
-    await p.setStringList('favs', updated);
-    if (mounted) setState(() => _favs = updated);
-  }
-
-  @override
-  void dispose() {
-    _bannerCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bannerItems = _allItems.take(7).toList();
-    final latestReleases = _allItems
-        .where((e) => (e.value['type'] ?? 'movie') == 'movie')
-        .toList();
-    final latestSeries = _allItems
-        .where((e) => (e.value['type'] ?? 'movie') == 'series')
-        .toList();
-    final trendingMovies = _allItems
-        .where((e) =>
-            (e.value['section'] ?? '').toString().toLowerCase() == 'trending' ||
-            (e.value['type'] ?? 'movie') == 'movie')
-        .toList();
-    final animations = _allItems
-        .where((e) =>
-            (e.value['genre'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains('animation') ||
-            (e.value['section'] ?? '').toString().toLowerCase() ==
-                'animations')
-        .toList();
-    final indianMovies = _allItems
-        .where((e) =>
-            (e.value['genre'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains('indian') ||
-            (e.value['section'] ?? '').toString().toLowerCase() ==
-                'indian movies')
-        .toList();
-
-    return SafeArea(
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 92),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            child: Row(
+          // Hero Banner + Translucent Top Bar
+          SizedBox(
+            height: 460,
+            child: Stack(
               children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const SearchAndCatPage()),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                        child: Container(
-                          height: 44,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                PageView.builder(
+                  itemCount: heroList.length,
+                  onPageChanged: (idx) => setState(() => _heroPage = idx),
+                  itemBuilder: (_, idx) {
+                    final hero = heroList[idx];
+                    final inList = _watchlistIds.contains(hero.id);
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.network(hero.posterUrl, fit: BoxFit.cover),
+                        // Sky-blue tinted transparent gradient fade
+                        Container(
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.35),
-                              width: 1,
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                const Color(0xFF061B34).withOpacity(0.55),
+                                const Color(0xFF0A2E52).withOpacity(0.18),
+                                const Color(0xFF061B34).withOpacity(0.95),
+                              ],
                             ),
                           ),
-                          child: const Row(
+                        ),
+                        Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom: 24,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(Icons.search, color: Colors.white, size: 19),
-                              SizedBox(width: 8),
                               Text(
-                                'Search movies, VJs, genres...',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
+                                '${hero.genre.split(',').first.toUpperCase()} • NEW RELEASE',
+                                style: const TextStyle(
+                                  color: Color(0xFF38BDF8),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.1,
                                 ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                hero.title.toUpperCase(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${hero.genre} • ${hero.year}',
+                                style: const TextStyle(
+                                  color: Color(0xFFBAE6FD),
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF0EA5E9),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 12),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      onPressed: () => _openPlayerSheet(hero),
+                                      icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                                      label: const Text(
+                                        'Watch Now',
+                                        style: TextStyle(fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: GestureDetector(
+                                      onTap: () => _toggleWatchlist(hero),
+                                      child: SkyGlassBox(
+                                        borderRadius: 10,
+                                        padding: const EdgeInsets.symmetric(vertical: 12),
+                                        opacity: 0.22,
+                                        child: Center(
+                                          child: Text(
+                                            inList ? '✓ In My List' : '+ My List',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ),
+                      ],
+                    );
+                  },
+                ),
+
+                // Transparent Top Header Bar (Logo + All/Movies/Series + Search/Bell)
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: SkyGlassBox(
+                      borderRadius: 16,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      blur: 16,
+                      opacity: 0.16,
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF38BDF8).withOpacity(0.22),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Text(
+                              'OM',
+                              style: TextStyle(
+                                color: Color(0xFF7DD3FC),
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          ...['All', 'Movies', 'Series'].asMap().entries.map((e) {
+                            final selected = _topCategoryIndex == e.key;
+                            return GestureDetector(
+                              onTap: () => setState(() => _topCategoryIndex = e.key),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      e.value,
+                                      style: TextStyle(
+                                        color: selected
+                                            ? const Color(0xFF38BDF8)
+                                            : Colors.white,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Container(
+                                      height: 2.5,
+                                      width: 22,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? const Color(0xFF38BDF8)
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                          const Spacer(),
+                          IconButton(
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(6),
+                            icon: const Icon(Icons.search_rounded, color: Colors.white, size: 22),
+                            onPressed: () => _triggerIPhoneLoader('Searching catalog...'),
+                          ),
+                          IconButton(
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(6),
+                            icon: const Icon(Icons.notifications_rounded, color: Colors.white, size: 21),
+                            onPressed: () {},
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                _glassActionBtn(
-                  Icons.notifications_none_rounded,
-                  () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('No new notifications')),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _glassActionBtn(
-                  Icons.download_rounded,
-                  () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const DownloadPage()),
+
+                // Hero Page Indicator Dots
+                Positioned(
+                  bottom: 6,
+                  left: 0,
+                  right: 0,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(heroList.length, (i) {
+                      final active = _heroPage == i;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        height: 5,
+                        width: active ? 18 : 5,
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0xFF38BDF8)
+                              : Colors.white.withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      );
+                    }),
                   ),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: _allItems.isEmpty
-                ? const Center(child: IPhoneLoader(size: 26))
-                : ListView(
-                    children: [
-                      SizedBox(
-                        height: 360,
-                        child: PageView.builder(
-                          controller: _bannerCtrl,
-                          itemCount: bannerItems.length,
-                          onPageChanged: (i) => setState(() => _bannerIndex = i),
-                          itemBuilder: (context, i) {
-                            final id = bannerItems[i].key;
-                            final m = bannerItems[i].value;
-                            final isFav = _favs.contains(id);
-                            return GestureDetector(
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => PlayerPage(id: id, movie: m),
-                                ),
-                              ),
-                              child: Container(
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 12),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(18),
-                                  color: kSkyCard,
-                                  image: (m['posterUrl'] ?? '')
-                                          .toString()
-                                          .isNotEmpty
-                                      ? DecorationImage(
-                                          image: NetworkImage(
-                                            m['posterUrl'].toString(),
-                                          ),
-                                          fit: BoxFit.cover,
-                                        )
-                                      : null,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(18),
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.black12,
-                                        kSkyBg.withValues(alpha: 0.96),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          _badge(
-                                            (m['vj'] ?? 'VJ').toString(),
-                                            kYellow,
-                                            Colors.black,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          _badge(
-                                            (m['genre'] ?? 'Action').toString(),
-                                            Colors.white24,
-                                            Colors.white,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          _badge(
-                                            (m['year'] ?? '2026').toString(),
-                                            Colors.white24,
-                                            Colors.white,
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        (m['title'] ?? '').toString(),
-                                        style: const TextStyle(
-                                          fontSize: 21,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        (m['description'] ?? '').toString(),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Row(
-                                        children: [
-                                          ElevatedButton.icon(
-                                            onPressed: () => Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (_) => PlayerPage(
-                                                  id: id,
-                                                  movie: m,
-                                                ),
-                                              ),
-                                            ),
-                                            icon: const Icon(
-                                              Icons.play_arrow,
-                                              color: Colors.black,
-                                            ),
-                                            label: const Text(
-                                              'Watch Now',
-                                              style: TextStyle(
-                                                color: Colors.black,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: kYellow,
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(20),
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          IconButton(
-                                            onPressed: () => _toggleFav(id),
-                                            icon: Icon(
-                                              isFav
-                                                  ? Icons.favorite
-                                                  : Icons.favorite_border,
-                                              color: isFav
-                                                  ? Colors.redAccent
-                                                  : Colors.white,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(
-                          bannerItems.length,
-                          (i) => Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            width: _bannerIndex == i ? 18 : 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color:
-                                  _bannerIndex == i ? kYellow : Colors.white30,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                        ),
-                      ),
-                      _horizontalRow('Latest Release', latestReleases),
-                      _horizontalRow('Latest Series', latestSeries),
-                      _horizontalRow('Trending Movies', trendingMovies),
-                      _horizontalRow('Animations', animations),
-                      _horizontalRow('Indian Movies', indianMovies),
-                      const SizedBox(height: 16),
-                    ],
-                  ),
-          ),
+
+          const SizedBox(height: 14),
+          if (_topCategoryIndex != 2)
+            _buildPosterSection('LATEST MOVIES ON ONYX', movies),
+          const SizedBox(height: 16),
+          if (_topCategoryIndex != 1)
+            _buildPosterSection('LATEST SERIES', series),
         ],
       ),
     );
   }
 
-  Widget _glassActionBtn(IconData icon, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white30),
-            ),
-            child: Icon(icon, color: Colors.white, size: 20),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _badge(String text, Color bg, Color fg) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.bold),
-      ),
-    );
-  }
-
-  Widget _horizontalRow(
-    String title,
-    List<MapEntry<String, Map<String, dynamic>>> items,
-  ) {
-    if (items.isEmpty) return const SizedBox.shrink();
+  Widget _buildPosterSection(String title, List<MovieItem> items) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
                 ),
               ),
               GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => SeeMoreGridPage(title: title, items: items),
-                  ),
-                ),
+                onTap: () => setState(() => _bottomIndex = 1),
                 child: const Text(
-                  'See More',
+                  'See All',
                   style: TextStyle(
-                    color: kYellow,
-                    fontSize: 12,
+                    color: Color(0xFF38BDF8),
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -607,63 +679,50 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
         ),
+        const SizedBox(height: 10),
         SizedBox(
-          height: 175,
-          child: ListView.builder(
+          height: 205,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
             itemCount: items.length,
-            itemBuilder: (context, i) {
-              final id = items[i].key;
-              final m = items[i].value;
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (_, index) {
+              final item = items[index];
               return GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PlayerPage(id: id, movie: m),
-                  ),
-                ),
-                child: Container(
-                  width: 112,
-                  margin: const EdgeInsets.only(right: 10),
+                onTap: () => _openPlayerSheet(item),
+                child: SizedBox(
+                  width: 122,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Stack(
+                          fit: StackFit.expand,
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.network(
-                                (m['posterUrl'] ?? '').toString(),
-                                width: 112,
-                                height: double.infinity,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  width: 112,
-                                  color: kSkyCard,
-                                  child: const Icon(Icons.movie),
-                                ),
-                              ),
+                              child: Image.network(item.posterUrl, fit: BoxFit.cover),
                             ),
                             Positioned(
-                              top: 5,
-                              right: 5,
+                              top: 6,
+                              left: 6,
                               child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 2,
-                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: kYellow,
-                                  borderRadius: BorderRadius.circular(5),
+                                  color: const Color(0xFF0284C7).withOpacity(0.92),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: const Color(0xFF7DD3FC).withOpacity(0.5),
+                                    width: 0.6,
+                                  ),
                                 ),
                                 child: Text(
-                                  (m['vj'] ?? 'VJ').toString(),
+                                  item.vj,
                                   style: const TextStyle(
-                                    color: Colors.black,
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
@@ -671,12 +730,16 @@ class _HomePageState extends State<HomePage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 6),
                       Text(
-                        (m['title'] ?? '').toString(),
+                        item.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ],
                   ),
@@ -688,603 +751,375 @@ class _HomePageState extends State<HomePage> {
       ],
     );
   }
-}
 
-class SearchAndCatPage extends StatefulWidget {
-  const SearchAndCatPage({super.key});
+  // TAB 2: FILTER (Matches Screenshot 2: 3-column Transparent Sky-Blue Cards)
+  Widget _buildFilterTab() {
+    final tabs = ['VJ CATEGORY', 'GENRE', 'REGIONS'];
+    final activeList = _filterSubTab == 0
+        ? _vjs
+        : _filterSubTab == 1
+            ? _genres
+            : _regions;
 
-  @override
-  State<SearchAndCatPage> createState() => _SearchAndCatPageState();
-}
-
-class _SearchAndCatPageState extends State<SearchAndCatPage> {
-  List<String> _vjs = [];
-  List<String> _genres = [];
-  List<MapEntry<String, Map<String, dynamic>>> _all = [];
-  String _query = '';
-
-  @override
-  void initState() {
-    super.initState();
-    FirebaseDatabase.instance.ref('vjs').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        setState(() {
-          _vjs = raw.values
-              .map((v) => asMap(v)?['name']?.toString() ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList();
-        });
-      }
-    });
-    FirebaseDatabase.instance.ref('genres').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        setState(() {
-          _genres = raw.values
-              .map((v) => asMap(v)?['name']?.toString() ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList();
-        });
-      }
-    });
-    FirebaseDatabase.instance.ref('movies').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        final list = <MapEntry<String, Map<String, dynamic>>>[];
-        for (final entry in raw.entries) {
-          final m = asMap(entry.value);
-          if (m != null) list.add(MapEntry(entry.key, m));
-        }
-        setState(() => _all = list);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final matches = _query.isEmpty
-        ? <MapEntry<String, Map<String, dynamic>>>[]
-        : _all.where((e) {
-            final q = _query.toLowerCase();
-            return (e.value['title'] ?? '')
-                    .toString()
-                    .toLowerCase()
-                    .contains(q) ||
-                (e.value['vj'] ?? '').toString().toLowerCase().contains(q) ||
-                (e.value['genre'] ?? '').toString().toLowerCase().contains(q);
-          }).toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: TextField(
-          autofocus: true,
-          onChanged: (v) => setState(() => _query = v),
-          decoration: const InputDecoration(
-            hintText: 'Search movies, VJs, genres...',
-            border: InputBorder.none,
-          ),
-        ),
-      ),
-      body: _query.isNotEmpty
-          ? SeeMoreGridBody(items: matches)
-          : DefaultTabController(
-              length: 2,
-              child: Column(
-                children: [
-                  const TabBar(
-                    indicatorColor: kYellow,
-                    labelColor: kYellow,
-                    tabs: [
-                      Tab(text: 'VJ CATEGORY'),
-                      Tab(text: 'GENRES'),
-                    ],
-                  ),
-                  Expanded(
-                    child: TabBarView(
+    return SafeArea(
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: List.generate(tabs.length, (i) {
+                final active = _filterSubTab == i;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() {
+                      _filterSubTab = i;
+                      _selectedFilterValue = null;
+                    }),
+                    child: Column(
                       children: [
-                        _chipGrid(_vjs, 'vj'),
-                        _chipGrid(_genres, 'genre'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Text(
+                            tabs[i],
+                            style: TextStyle(
+                              color: active ? Colors.white : const Color(0xFF94A3B8),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          height: 2.5,
+                          color: active ? const Color(0xFF38BDF8) : Colors.transparent,
+                        ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _chipGrid(List<String> names, String filterType) {
-    if (names.isEmpty) return const Center(child: IPhoneLoader());
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        childAspectRatio: 2.3,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-      ),
-      itemCount: names.length,
-      itemBuilder: (context, i) {
-        final name = names[i];
-        final filtered = _all.where((e) {
-          final val = (e.value[filterType] ?? '').toString().toLowerCase();
-          return val == name.toLowerCase();
-        }).toList();
-        return GestureDetector(
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => SeeMoreGridPage(title: name, items: filtered),
-            ),
-          ),
-          child: Container(
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: kGlass,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: Text(
-              name,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class CatalogListPage extends StatefulWidget {
-  final String contentType;
-  final String pageTitle;
-
-  const CatalogListPage({
-    super.key,
-    required this.contentType,
-    required this.pageTitle,
-  });
-
-  @override
-  State<CatalogListPage> createState() => _CatalogListPageState();
-}
-
-class _CatalogListPageState extends State<CatalogListPage> {
-  List<MapEntry<String, Map<String, dynamic>>> _items = [];
-
-  @override
-  void initState() {
-    super.initState();
-    FirebaseDatabase.instance.ref('movies').onValue.listen((event) {
-      final raw = asMap(event.snapshot.value);
-      if (raw == null || !mounted) return;
-      final list = <MapEntry<String, Map<String, dynamic>>>[];
-      for (final e in raw.entries) {
-        final m = asMap(e.value);
-        if (m != null && (m['type'] ?? 'movie') == widget.contentType) {
-          list.add(MapEntry(e.key, m));
-        }
-      }
-      list.sort((a, b) {
-        final ta = (a.value['createdAt'] ?? 0) as num;
-        final tb = (b.value['createdAt'] ?? 0) as num;
-        return tb.compareTo(ta);
-      });
-      setState(() => _items = list);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text(
-              widget.pageTitle,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                );
+              }),
             ),
           ),
           Expanded(
-            child: _items.isEmpty
-                ? const Center(child: IPhoneLoader())
-                : SeeMoreGridBody(items: _items),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class SeeMoreGridPage extends StatelessWidget {
-  final String title;
-  final List<MapEntry<String, Map<String, dynamic>>> items;
-
-  const SeeMoreGridPage({super.key, required this.title, required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent),
-      body: SeeMoreGridBody(items: items),
-    );
-  }
-}
-
-class SeeMoreGridBody extends StatelessWidget {
-  final List<MapEntry<String, Map<String, dynamic>>> items;
-
-  const SeeMoreGridBody({super.key, required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return const Center(child: Text('No items found'));
-    }
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        childAspectRatio: 0.62,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-      ),
-      itemCount: items.length,
-      itemBuilder: (context, i) {
-        final id = items[i].key;
-        final m = items[i].value;
-        return GestureDetector(
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => PlayerPage(id: id, movie: m)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.network(
-                        (m['posterUrl'] ?? '').toString(),
-                        width: double.infinity,
-                        height: double.infinity,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(color: kSkyCard),
-                      ),
-                    ),
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: kYellow,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
+            child: GridView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 92),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+                childAspectRatio: 1.45,
+              ),
+              itemCount: activeList.length,
+              itemBuilder: (_, idx) {
+                final label = activeList[idx];
+                final isSelected = _selectedFilterValue == label;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() => _selectedFilterValue = label);
+                    _triggerIPhoneLoader('Filtering $label...');
+                  },
+                  child: SkyGlassBox(
+                    borderRadius: 10,
+                    opacity: isSelected ? 0.32 : 0.12,
+                    borderColor: isSelected
+                        ? const Color(0xFF38BDF8)
+                        : const Color(0xFF7DD3FC).withOpacity(0.22),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: Text(
-                          (m['vj'] ?? 'VJ').toString(),
-                          style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 8,
-                            fontWeight: FontWeight.bold,
+                          label,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFF7DD3FC) : Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                (m['title'] ?? '').toString(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class PlayerPage extends StatefulWidget {
-  final String id;
-  final Map<String, dynamic> movie;
-  final String? localFilePath;
-
-  const PlayerPage({
-    super.key,
-    required this.id,
-    required this.movie,
-    this.localFilePath,
-  });
-
-  @override
-  State<PlayerPage> createState() => _PlayerPageState();
-}
-
-class _PlayerPageState extends State<PlayerPage> {
-  VideoPlayerController? _ctrl;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _setupPlayer();
-  }
-
-  Future<void> _setupPlayer() async {
-    try {
-      VideoPlayerController controller;
-      if (widget.localFilePath != null &&
-          File(widget.localFilePath!).existsSync()) {
-        controller = VideoPlayerController.file(File(widget.localFilePath!));
-      } else {
-        final url = (widget.movie['videoUrl'] ?? '').toString().trim();
-        controller = VideoPlayerController.networkUrl(Uri.parse(url));
-      }
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      setState(() {
-        _ctrl = controller;
-        _loading = false;
-      });
-      await controller.play();
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = widget.movie;
-    final videoUrl = (m['videoUrl'] ?? '').toString();
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: Text(
-          (m['title'] ?? '').toString(),
-          style: const TextStyle(fontSize: 15),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Cast to TV / External Player',
-            icon: const Icon(Icons.cast_rounded, color: kYellow),
-            onPressed: () {
-              if (videoUrl.isNotEmpty) {
-                Share.share(
-                  'Cast / Watch ${m['title']}: $videoUrl',
-                  subject: 'Cast to TV',
+                  ),
                 );
-              }
-            },
-          ),
-        ],
-      ),
-      body: ListView(
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: _loading
-                ? const Center(child: IPhoneLoader(size: 28))
-                : (_ctrl != null && _ctrl!.value.isInitialized
-                    ? GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _ctrl!.value.isPlaying
-                                ? _ctrl!.pause()
-                                : _ctrl!.play();
-                          });
-                        },
-                        child: Stack(
-                          alignment: Alignment.bottomCenter,
-                          children: [
-                            VideoPlayer(_ctrl!),
-                            VideoProgressIndicator(_ctrl!, allowScrubbing: true),
-                          ],
-                        ),
-                      )
-                    : Container(
-                        color: Colors.black,
-                        child: const Center(
-                          child: Icon(Icons.videocam_off, size: 42),
-                        ),
-                      )),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  (m['title'] ?? '').toString(),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${m['vj'] ?? 'VJ'} • ${m['genre'] ?? 'Genre'} • Released: ${m['year'] ?? '2026'}',
-                  style: const TextStyle(color: kYellow, fontSize: 12),
-                ),
-                if ((m['season'] ?? '').toString().isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Season: ${m['season']}',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Text(
-                  'Casts: ${m['casts'] ?? 'N/A'}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  (m['description'] ?? '').toString(),
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton.icon(
-                    onPressed: () => DownloadManager.startDownload(
-                      context,
-                      widget.id,
-                      m,
-                    ),
-                    icon: const Icon(Icons.download, color: Colors.black),
-                    label: const Text(
-                      'DOWNLOAD MOVIE / EPISODE',
-                      style: TextStyle(
-                        color: Colors.black,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(backgroundColor: kYellow),
-                  ),
-                ),
-              ],
+              },
             ),
           ),
         ],
       ),
     );
   }
-}
 
-class DownloadPage extends StatelessWidget {
-  const DownloadPage({super.key});
+  // TAB 3: WATCHLIST (Matches Screenshot 3)
+  Widget _buildWatchlistTab() {
+    final saved = _catalog.where((m) => _watchlistIds.contains(m.id)).toList();
 
-  String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 MB';
-    final mb = bytes / (1024 * 1024);
-    return '${mb.toStringAsFixed(1)} MB';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: SafeArea(
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 92),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(14),
-              child: Text(
-                'Downloads (Onyx Movies Folder)',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-            ),
-            const TabBar(
-              indicatorColor: kYellow,
-              labelColor: kYellow,
-              tabs: [
-                Tab(text: 'Downloading'),
-                Tab(text: 'Downloaded'),
-              ],
+            const Text(
+              'My List',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
             ),
             Expanded(
-              child: ValueListenableBuilder<List<DownloadTask>>(
-                valueListenable: DownloadManager.tasks,
-                builder: (context, allTasks, _) {
-                  final active = allTasks.where((t) => !t.completed).toList();
-                  final done = allTasks.where((t) => t.completed).toList();
-                  return TabBarView(
-                    children: [
-                      active.isEmpty
-                          ? const Center(child: Text('No active downloads'))
-                          : ListView.builder(
-                              padding: const EdgeInsets.all(12),
-                              itemCount: active.length,
-                              itemBuilder: (_, i) {
-                                final t = active[i];
-                                return Card(
-                                  child: ListTile(
-                                    title: Text(t.title),
-                                    subtitle: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const SizedBox(height: 6),
-                                        LinearProgressIndicator(
-                                          value: t.progress,
-                                          color: kYellow,
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          '${_formatBytes(t.receivedBytes)} / ${_formatBytes(t.totalBytes)} (${(t.progress * 100).toStringAsFixed(0)}%)',
-                                          style: const TextStyle(fontSize: 11),
-                                        ),
-                                      ],
+              child: saved.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SkyGlassBox(
+                            borderRadius: 48,
+                            padding: const EdgeInsets.all(24),
+                            opacity: 0.18,
+                            child: const Icon(
+                              Icons.bookmark_border_rounded,
+                              size: 40,
+                              color: Color(0xFF38BDF8),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          const Text(
+                            'Your Watchlist is Empty',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            "Tap '+ My List' on any movie or series to save it for\nlater viewing.",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFFBAE6FD),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.only(top: 16),
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: 0.62,
+                      ),
+                      itemCount: saved.length,
+                      itemBuilder: (_, i) {
+                        final item = saved[i];
+                        return GestureDetector(
+                          onTap: () => _openPlayerSheet(item),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.network(item.posterUrl, fit: BoxFit.cover),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // TAB 4: DOWNLOADS (Matches Screenshot 4)
+  Widget _buildDownloadsTab() {
+    final subTabs = ['Downloads in\nProgress', 'Completed\nDownloads', 'Failed Downloads'];
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 92),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                  onPressed: () => setState(() => _bottomIndex = 0),
+                ),
+                const Text(
+                  'Download Manager',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SkyGlassBox(
+              borderRadius: 14,
+              padding: const EdgeInsets.all(14),
+              opacity: 0.16,
+              child: Column(
+                children: [
+                  Row(
+                    children: const [
+                      Icon(Icons.storage_rounded, color: Color(0xFF38BDF8), size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'Device Storage',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                      Spacer(),
+                      Text(
+                        '37.9 GB of 54.3 GB used (16.5 GB free)',
+                        style: TextStyle(color: Color(0xFFBAE6FD), fontSize: 11),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: const LinearProgressIndicator(
+                      value: 0.70,
+                      minHeight: 7,
+                      backgroundColor: Color(0xFF0C2D4E),
+                      valueColor: AlwaysStoppedAnimation(Color(0xFF38BDF8)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: List.generate(subTabs.length, (i) {
+                final active = _downloadSubTab == i;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _downloadSubTab = i),
+                    child: Column(
+                      children: [
+                        Text(
+                          subTabs[i],
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: active ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          height: 2.5,
+                          color: active ? const Color(0xFF38BDF8) : Colors.transparent,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView.separated(
+                itemCount: _downloads.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemBuilder: (_, i) {
+                  final d = _downloads[i];
+                  return SkyGlassBox(
+                    borderRadius: 14,
+                    padding: const EdgeInsets.all(12),
+                    opacity: 0.15,
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.network(
+                            'https://picsum.photos/seed/dl$i/200/300',
+                            width: 74,
+                            height: 102,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                d.title,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                d.subtitle,
+                                style: const TextStyle(
+                                  color: Color(0xFFBAE6FD),
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Text(
+                                    '${(d.progress * 100).toInt()}%   ${d.sizeText}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 11.5,
                                     ),
                                   ),
-                                );
-                              },
-                            ),
-                      done.isEmpty
-                          ? const Center(child: Text('No completed downloads'))
-                          : ListView.builder(
-                              padding: const EdgeInsets.all(12),
-                              itemCount: done.length,
-                              itemBuilder: (_, i) {
-                                final t = done[i];
-                                return Card(
-                                  child: ListTile(
-                                    leading: const Icon(
-                                      Icons.play_circle_fill,
-                                      color: kYellow,
+                                  const Spacer(),
+                                  Text(
+                                    d.isPaused ? 'Paused' : 'Downloading',
+                                    style: const TextStyle(
+                                      color: Color(0xFF7DD3FC),
+                                      fontSize: 11.5,
                                     ),
-                                    title: Text(t.title),
-                                    subtitle: Text(
-                                      'Saved in Onyx Movies • ${_formatBytes(t.totalBytes)}',
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                    onTap: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => PlayerPage(
-                                          id: t.id,
-                                          movie: {
-                                            'title': t.title,
-                                            'vj': t.vj,
-                                          },
-                                          localFilePath: t.filePath,
-                                        ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => setState(() => d.isPaused = !d.isPaused),
+                                    child: Text(
+                                      d.isPaused ? 'RESUME' : 'PAUSE',
+                                      style: const TextStyle(
+                                        color: Color(0xFF38BDF8),
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
                                       ),
                                     ),
                                   ),
-                                );
-                              },
-                            ),
-                    ],
+                                  const SizedBox(width: 18),
+                                  GestureDetector(
+                                    onTap: () => setState(() => _downloads.removeAt(i)),
+                                    child: const Text(
+                                      'CANCEL',
+                                      style: TextStyle(
+                                        color: Color(0xFFF87171),
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
@@ -1294,265 +1129,251 @@ class DownloadPage extends StatelessWidget {
       ),
     );
   }
-}
 
-class ProfilePage extends StatefulWidget {
-  final String email;
-  final bool isAdmin;
-
-  const ProfilePage({super.key, required this.email, required this.isAdmin});
-
-  @override
-  State<ProfilePage> createState() => _ProfilePageState();
-}
-
-class _ProfilePageState extends State<ProfilePage> {
-  bool _saveToGallery = true;
-  bool _highSpeed = true;
-  bool _biometric = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSettings();
-  }
-
-  Future<void> _loadSettings() async {
-    final p = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _saveToGallery = p.getBool('saveToGallery') ?? true;
-      _highSpeed = p.getBool('highSpeed') ?? true;
-      _biometric = p.getBool('biometricEnabled') ?? false;
-    });
-  }
-
-  Future<void> _setSixDigitPasscode() async {
-    final ctrl = TextEditingController();
-    await showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Set 6-Digit Security Passcode'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          obscureText: true,
-          decoration: const InputDecoration(hintText: 'Enter 6 digits'),
+  // TAB 5: ACCOUNT & VIP (Matches Screenshots 5 & 6)
+  Widget _buildAccountTab() {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 98),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF0EA5E9).withOpacity(0.18),
+                    border: Border.all(color: const Color(0xFF38BDF8), width: 2),
+                  ),
+                  child: const Icon(Icons.person_rounded, size: 38, color: Color(0xFF38BDF8)),
+                ),
+                const SizedBox(width: 14),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      'ONYX MEMBER ★',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'member@onyxmovies.app',
+                      style: TextStyle(color: Color(0xFF38BDF8), fontSize: 13),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            SkyGlassBox(
+              borderRadius: 16,
+              padding: const EdgeInsets.all(16),
+              opacity: 0.18,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'VIP Premium',
+                        style: TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0EA5E9),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'ACTIVE VIP',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Enjoy Ultra HD 4K streaming, simultaneous viewing, local offline downloads, and zero advertisements.',
+                    style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 12.5, height: 1.4),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Status: Active Subscription',
+                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0EA5E9),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () => _triggerIPhoneLoader('Checking subscription...'),
+                      icon: const Icon(Icons.workspace_premium_rounded, size: 18),
+                      label: const Text(
+                        'UPGRADE SUBSCRIPTION',
+                        style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.6),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'More Options',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 1.25,
+              children: [
+                SkyGlassBox(
+                  borderRadius: 14,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Icon(Icons.photo_library_rounded, color: Color(0xFF38BDF8)),
+                          CupertinoSwitch(
+                            value: _saveInGallery,
+                            activeTrackColor: const Color(0xFF0EA5E9),
+                            onChanged: (v) => setState(() => _saveInGallery = v),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text('Save in Gallery', style: TextStyle(fontWeight: FontWeight.w700)),
+                          SizedBox(height: 2),
+                          Text('Internal App', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                _buildOptionCard(Icons.star_rounded, 'Rate Us', 'Rate on Play Store'),
+                _buildOptionCard(Icons.support_agent_rounded, 'Contact Us', 'Customer Support'),
+                _buildOptionCard(Icons.share_rounded, 'Share App', 'Invite Friends'),
+                _buildOptionCard(Icons.privacy_tip_rounded, 'Privacy Policy', 'Terms & Policy'),
+                _buildOptionCard(Icons.lock_rounded, 'Update Password', 'Account Security'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _buildWideActionTile(
+              icon: Icons.delete_outline_rounded,
+              title: 'Delete Account',
+              subtitle: 'Permanently remove your account',
+              titleColor: const Color(0xFFF87171),
+            ),
+            const SizedBox(height: 10),
+            _buildWideActionTile(
+              icon: Icons.logout_rounded,
+              title: 'Log Out',
+              subtitle: 'Sign out of your Onyx Movies account',
+              showArrow: true,
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+      ),
+    );
+  }
+
+  Widget _buildOptionCard(IconData icon, String title, String subtitle) {
+    return SkyGlassBox(
+      borderRadius: 14,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF38BDF8).withOpacity(0.16),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: const Color(0xFF38BDF8), size: 20),
           ),
-          ElevatedButton(
-            onPressed: () async {
-              if (ctrl.text.length == 6) {
-                final p = await SharedPreferences.getInstance();
-                await p.setString('passcode', ctrl.text);
-                if (mounted) Navigator.pop(context);
-              }
-            },
-            child: const Text('Save'),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+            ],
           ),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+  Widget _buildWideActionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    Color titleColor = Colors.white,
+    bool showArrow = false,
+  }) {
+    return SkyGlassBox(
+      borderRadius: 14,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      child: Row(
         children: [
-          Row(
-            children: [
-              const CircleAvatar(
-                radius: 28,
-                backgroundColor: kYellow,
-                child: Icon(Icons.person, color: Colors.black, size: 30),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.isAdmin ? 'ONYX ADMIN' : 'ONYX MEMBER',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    Text(
-                      widget.email,
-                      style: const TextStyle(color: kYellow, fontSize: 12),
-                    ),
-                  ],
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: const Color(0xFF38BDF8).withOpacity(0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: titleColor, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: titleColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (widget.isAdmin)
-            ElevatedButton.icon(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AdminDashboardPage()),
-              ),
-              icon: const Icon(Icons.admin_panel_settings, color: Colors.black),
-              label: const Text(
-                'ADMIN DASHBOARD PRO (100% WORKING)',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
                 ),
-              ),
-              style: ElevatedButton.styleFrom(backgroundColor: kYellow),
-            ),
-          const Divider(height: 28),
-          ListTile(
-            leading: const Icon(Icons.system_update, color: kYellow),
-            title: const Text('New Release Update'),
-            subtitle: const Text('Onyx Movies v1.0.0 (Latest Build)'),
-            onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('You are on the latest version!')),
+              ],
             ),
           ),
-          SwitchListTile(
-            secondary: const Icon(Icons.folder_special, color: kYellow),
-            title: const Text('Save Downloads to Gallery / Downloads Folder'),
-            subtitle: Text(
-              _saveToGallery
-                  ? 'Saving to Download/Onyx Movies'
-                  : 'Playing offline inside Onyx Movies only',
-            ),
-            value: _saveToGallery,
-            onChanged: (v) async {
-              final p = await SharedPreferences.getInstance();
-              await p.setBool('saveToGallery', v);
-              setState(() => _saveToGallery = v);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.star_rate, color: kYellow),
-            title: const Text('Rate Us'),
-            onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Thanks for rating Onyx Movies 5★!')),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.share, color: kYellow),
-            title: const Text('Share App'),
-            onTap: () => Share.share(
-              'Download Onyx Movies for the latest VJ translated movies & series!',
-            ),
-          ),
-          const Divider(height: 24),
-          const Text(
-            'SETTINGS & SECURITY',
-            style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
-          ),
-          ValueListenableBuilder<bool>(
-            valueListenable: isDarkModeNotifier,
-            builder: (_, isDark, __) => SwitchListTile(
-              title: const Text('Dark Mode / Sky Blue Light Mode'),
-              value: isDark,
-              onChanged: (v) async {
-                final p = await SharedPreferences.getInstance();
-                await p.setBool('darkMode', v);
-                isDarkModeNotifier.value = v;
-              },
-            ),
-          ),
-          SwitchListTile(
-            title: const Text('High Speed Downloads'),
-            value: _highSpeed,
-            onChanged: (v) async {
-              final p = await SharedPreferences.getInstance();
-              await p.setBool('highSpeed', v);
-              setState(() => _highSpeed = v);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.verified_user, color: kYellow),
-            title: const Text('Allow All Permissions'),
-            onTap: () async {
-              await [
-                Permission.storage,
-                Permission.videos,
-                Permission.photos,
-                Permission.notification,
-              ].request();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.pin, color: kYellow),
-            title: const Text('Security: Set 6-Digit Passcode'),
-            onTap: _setSixDigitPasscode,
-          ),
-          SwitchListTile(
-            title: const Text('Biometric / Face ID Unlock'),
-            value: _biometric,
-            onChanged: (v) async {
-              final p = await SharedPreferences.getInstance();
-              await p.setBool('biometricEnabled', v);
-              setState(() => _biometric = v);
-            },
-          ),
-          const Divider(height: 24),
-          const Text(
-            'CONTACT US',
-            style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
-          ),
-          ListTile(
-            leading: const Icon(Icons.email, color: kYellow),
-            title: const Text('mugabibenjamin14@gmail.com'),
-            onTap: () => launchUrl(Uri.parse('mailto:mugabibenjamin14@gmail.com')),
-          ),
-          ListTile(
-            leading: const Icon(Icons.camera_alt, color: kYellow),
-            title: const Text('Instagram: @onyxmovies'),
-            onTap: () => launchUrl(
-              Uri.parse('https://instagram.com/onyxmovies'),
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.facebook, color: kYellow),
-            title: const Text('Facebook: onyx movies14'),
-            onTap: () => launchUrl(
-              Uri.parse('https://facebook.com/onyxmovies14'),
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.alternate_email, color: kYellow),
-            title: const Text('X / Twitter: @onyxmovies'),
-            onTap: () => launchUrl(
-              Uri.parse('https://x.com/onyxmovies'),
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-          const SizedBox(height: 14),
-          ElevatedButton(
-            onPressed: () async {
-              final p = await SharedPreferences.getInstance();
-              await p.remove('email');
-              try {
-                await FirebaseAuth.instance.signOut();
-              } catch (_) {}
-              if (!context.mounted) return;
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(builder: (_) => const AuthScreen()),
-                (_) => false,
-              );
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Logout', style: TextStyle(color: Colors.white)),
-          ),
+          if (showArrow)
+            const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
         ],
       ),
     );
