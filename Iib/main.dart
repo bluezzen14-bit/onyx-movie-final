@@ -13,7 +13,7 @@ const kDarkCard = Color(0xFF0E3447);
 const kYellow = Color(0xFFF6C93D);
 const kGlass = Color(0x2EFFFFFF);
 
-/// Admin emails that unlock the Admin Dashboard Pro button in Profile
+/// Add admin emails here to unlock Admin Dashboard Pro in Profile
 const List<String> kAdminEmails = [
   'mugabibenjamin14@gmail.com',
 ];
@@ -363,9 +363,7 @@ class _AuthScreenState extends State<AuthScreen> {
           password: pass,
         );
       }
-    } catch (_) {
-      // Fallback local session if Firebase Auth provider isn't enabled yet
-    }
+    } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('email', email);
