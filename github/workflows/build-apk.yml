@@ -27,6 +27,9 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Fill missing Android wrapper files
+        run: flutter create --platforms=android --org com.example --project-name onyx_movies .
+
       - name: Get packages
         run: flutter pub get
 
