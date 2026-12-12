@@ -23,7 +23,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   final _descCtrl = TextEditingController();
   final _newCatCtrl = TextEditingController();
 
-  String _uploadType = 'movie'; // 'movie' or 'series'
+  String _uploadType = 'movie';
   String _selectedGenre = 'Action';
   String _selectedSection = 'Latest Release';
 
@@ -154,12 +154,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       final ts = DateTime.now().millisecondsSinceEpoch;
       final storage = FirebaseStorage.instance;
 
-      // 1. Upload Poster
       final posterRef = storage.ref('posters/$ts.jpg');
       await posterRef.putFile(_posterFile!);
       final posterUrl = await posterRef.getDownloadURL();
 
-      // 2. Upload Large Video File with Live Progress
       setState(() => _uploadStatus = 'Uploading video file...');
       final videoRef = storage.ref('videos/$ts.mp4');
       final uploadTask = videoRef.putFile(_videoFile!);
@@ -175,7 +173,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       await uploadTask;
       final videoUrl = await videoRef.getDownloadURL();
 
-      // 3. Save Metadata to Realtime Database -> Appears immediately in User Panel
       setState(() => _uploadStatus = 'Publishing to User Panel...');
       final vjName = _vjCtrl.text.trim().isEmpty
           ? 'VJ JUNIOR'
@@ -196,7 +193,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         'createdAt': ts,
       });
 
-      // Ensure VJ exists in vjs list
       if (!_vjs.any((v) => v.value.toUpperCase() == vjName)) {
         await FirebaseDatabase.instance.ref('vjs').push().set({'name': vjName});
       }
@@ -244,7 +240,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Dashboard Counters
           Row(
             children: [
               _statBox('Movies', '$_movieCount'),
@@ -255,8 +250,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             ],
           ),
           const SizedBox(height: 18),
-
-          // Add / Remove VJs & Genres
           const Text(
             'MANAGE VJs & GENRES',
             style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
@@ -311,8 +304,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             ],
           ),
           const Divider(height: 28),
-
-          // Upload Movie or Series Form
           const Text(
             'UPLOAD MOVIE OR SERIES FROM DEVICE',
             style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
