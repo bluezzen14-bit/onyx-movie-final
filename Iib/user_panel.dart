@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'admin_panel.dart';
 
 class MovieItem {
   final String id;
@@ -401,7 +402,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     );
   }
 
-  // TAB 1: HOME (Matches Screenshot 1 with Sky Blue Transparent Glass)
   Widget _buildHomeTab() {
     final movies = _catalog.where((m) => m.type == 'Movie').toList();
     final series = _catalog.where((m) => m.type == 'Series').toList();
@@ -412,7 +412,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Hero Banner + Translucent Top Bar
           SizedBox(
             height: 460,
             child: Stack(
@@ -427,7 +426,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                       fit: StackFit.expand,
                       children: [
                         Image.network(hero.posterUrl, fit: BoxFit.cover),
-                        // Sky-blue tinted transparent gradient fade
                         Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -524,8 +522,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                     );
                   },
                 ),
-
-                // Transparent Top Header Bar (Logo + All/Movies/Series + Search/Bell)
                 SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -607,8 +603,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                     ),
                   ),
                 ),
-
-                // Hero Page Indicator Dots
                 Positioned(
                   bottom: 6,
                   left: 0,
@@ -635,7 +629,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
               ],
             ),
           ),
-
           const SizedBox(height: 14),
           if (_topCategoryIndex != 2)
             _buildPosterSection('LATEST MOVIES ON ONYX', movies),
@@ -752,7 +745,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     );
   }
 
-  // TAB 2: FILTER (Matches Screenshot 2: 3-column Transparent Sky-Blue Cards)
   Widget _buildFilterTab() {
     final tabs = ['VJ CATEGORY', 'GENRE', 'REGIONS'];
     final activeList = _filterSubTab == 0
@@ -847,7 +839,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     );
   }
 
-  // TAB 3: WATCHLIST (Matches Screenshot 3)
   Widget _buildWatchlistTab() {
     final saved = _catalog.where((m) => _watchlistIds.contains(m.id)).toList();
 
@@ -938,7 +929,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     );
   }
 
-  // TAB 4: DOWNLOADS (Matches Screenshot 4)
   Widget _buildDownloadsTab() {
     final subTabs = ['Downloads in\nProgress', 'Completed\nDownloads', 'Failed Downloads'];
 
@@ -1130,7 +1120,6 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     );
   }
 
-  // TAB 5: ACCOUNT & VIP (Matches Screenshots 5 & 6)
   Widget _buildAccountTab() {
     return SafeArea(
       child: SingleChildScrollView(
@@ -1284,6 +1273,19 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
             ),
             const SizedBox(height: 12),
             _buildWideActionTile(
+              icon: Icons.admin_panel_settings_rounded,
+              title: 'Admin Dashboard',
+              subtitle: 'Publish movies, series & VJ badges',
+              titleColor: const Color(0xFF38BDF8),
+              showArrow: true,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const OnyxAdminPanel()),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+            _buildWideActionTile(
               icon: Icons.delete_outline_rounded,
               title: 'Delete Account',
               subtitle: 'Permanently remove your account',
@@ -1337,44 +1339,48 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
     required String subtitle,
     Color titleColor = Colors.white,
     bool showArrow = false,
+    VoidCallback? onTap,
   }) {
-    return SkyGlassBox(
-      borderRadius: 14,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: const Color(0xFF38BDF8).withOpacity(0.15),
-              borderRadius: BorderRadius.circular(10),
+    return GestureDetector(
+      onTap: onTap,
+      child: SkyGlassBox(
+        borderRadius: 14,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: const Color(0xFF38BDF8).withOpacity(0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: titleColor, size: 20),
             ),
-            child: Icon(icon, color: titleColor, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: titleColor,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: titleColor,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                ),
-              ],
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                  ),
+                ],
+              ),
             ),
-          ),
-          if (showArrow)
-            const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
-        ],
+            if (showArrow)
+              const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
+          ],
+        ),
       ),
     );
   }
