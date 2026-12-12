@@ -1,5 +1,5 @@
 name: onyx_movies
-description: Onyx Movies - Bujjuko Clone with iOS 27 Liquid Glass
+description: Onyx Movies - VJ Movie & Series Streaming App
 publish_to: "none"
 version: 1.0.0+1
 
@@ -10,19 +10,18 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # Firebase (requires android/app/google-services.json for Android builds)
   firebase_core: ^2.32.0
   firebase_auth: ^4.19.0
   firebase_database: ^10.5.7
   firebase_storage: ^11.7.0
 
-  # Media, files & sharing
   video_player: ^2.9.2
   image_picker: ^1.1.2
   file_picker: ^8.0.0
   share_plus: ^8.0.2
+  url_launcher: ^6.2.6
+  local_auth: ^2.2.0
 
-  # Networking, storage & permissions
   dio: ^5.4.1
   path_provider: ^2.1.2
   permission_handler: ^11.3.0
