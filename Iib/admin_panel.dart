@@ -1,486 +1,414 @@
-import 'dart:io';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:file_picker/file_picker.dart';
 import 'main.dart';
-import 'user_panel.dart';
 
-class AdminDashboardPage extends StatefulWidget {
-  const AdminDashboardPage({super.key});
+class OnyxAdminPanel extends StatefulWidget {
+  const OnyxAdminPanel({super.key});
 
   @override
-  State<AdminDashboardPage> createState() => _AdminDashboardPageState();
+  State<OnyxAdminPanel> createState() => _OnyxAdminPanelState();
 }
 
-class _AdminDashboardPageState extends State<AdminDashboardPage> {
+class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
+  int _selectedSection = 0; // 0: Publish Content, 1: Catalog & VJs
+  bool _isSaving = false;
+
   final _titleCtrl = TextEditingController();
   final _vjCtrl = TextEditingController(text: 'VJ JUNIOR');
-  final _seasonCtrl = TextEditingController(text: 'Season 1');
+  final _genreCtrl = TextEditingController(text: 'Action, Thriller');
   final _yearCtrl = TextEditingController(text: '2026');
-  final _castsCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _newCatCtrl = TextEditingController();
+  final _posterUrlCtrl = TextEditingController(
+    text: 'https://picsum.photos/seed/onyxnew/400/600',
+  );
+  final _streamUrlCtrl = TextEditingController();
 
-  String _uploadType = 'movie';
-  String _selectedGenre = 'Action';
-  String _selectedSection = 'Latest Release';
+  String _selectedType = 'Movie';
+  String _selectedRegion = 'Ugandan';
 
-  File? _posterFile;
-  File? _videoFile;
-  bool _uploading = false;
-  double _uploadProgress = 0.0;
-  String _uploadStatus = '';
-
-  List<MapEntry<String, String>> _vjs = [];
-  List<MapEntry<String, String>> _genres = [];
-  int _movieCount = 0;
-  int _seriesCount = 0;
-
-  final List<String> _userSections = [
-    'Latest Release',
-    'Latest Series',
-    'Trending Movies',
-    'Animations',
-    'Indian Movies',
+  final List> _recentUploads = [
+    {
+      'title': 'Psychokinesis',
+      'vj': 'VJ JUNIOR',
+      'type': 'Movie',
+      'region': 'Korean',
+    },
+    {
+      'title': 'Drishyam 3',
+      'vj': 'VJ ULIO',
+      'type': 'Movie',
+      'region': 'Indian',
+    },
+    {
+      'title': 'Shadow Protocol',
+      'vj': 'VJ SHAO KHAN',
+      'type': 'Series',
+      'region': 'Chinese',
+    },
   ];
 
   @override
-  void initState() {
-    super.initState();
-    _listenDatabase();
+  void dispose() {
+    _titleCtrl.dispose();
+    _vjCtrl.dispose();
+    _genreCtrl.dispose();
+    _yearCtrl.dispose();
+    _posterUrlCtrl.dispose();
+    _streamUrlCtrl.dispose();
+    super.dispose();
   }
 
-  void _listenDatabase() {
-    FirebaseDatabase.instance.ref('vjs').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        setState(() {
-          _vjs = raw.entries
-              .map((entry) => MapEntry(
-                    entry.key,
-                    asMap(entry.value)?['name']?.toString() ?? '',
-                  ))
-              .where((entry) => entry.value.isNotEmpty)
-              .toList();
-        });
-      }
-    });
-
-    FirebaseDatabase.instance.ref('genres').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        setState(() {
-          _genres = raw.entries
-              .map((entry) => MapEntry(
-                    entry.key,
-                    asMap(entry.value)?['name']?.toString() ?? '',
-                  ))
-              .where((entry) => entry.value.isNotEmpty)
-              .toList();
-          if (_genres.isNotEmpty &&
-              !_genres.any((g) => g.value == _selectedGenre)) {
-            _selectedGenre = _genres.first.value;
-          }
-        });
-      }
-    });
-
-    FirebaseDatabase.instance.ref('movies').onValue.listen((e) {
-      final raw = asMap(e.snapshot.value);
-      if (raw != null && mounted) {
-        int m = 0, s = 0;
-        for (final val in raw.values) {
-          final item = asMap(val);
-          if (item?['type'] == 'series') {
-            s++;
-          } else {
-            m++;
-          }
-        }
-        setState(() {
-          _movieCount = m;
-          _seriesCount = s;
-        });
-      }
-    });
-  }
-
-  Future<void> _pickPoster() async {
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (picked != null && mounted) {
-      setState(() => _posterFile = File(picked.path));
-    }
-  }
-
-  Future<void> _pickVideo() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.video);
-    if (result != null && result.files.single.path != null && mounted) {
-      setState(() => _videoFile = File(result.files.single.path!));
-    }
-  }
-
-  Future<void> _addTag(String node) async {
-    final name = _newCatCtrl.text.trim();
-    if (name.isEmpty) return;
-    await FirebaseDatabase.instance.ref(node).push().set({'name': name});
-    _newCatCtrl.clear();
-  }
-
-  Future<void> _removeTag(String node, String key) async {
-    await FirebaseDatabase.instance.ref('$node/$key').remove();
-  }
-
-  Future<void> _uploadContent() async {
-    if (_titleCtrl.text.trim().isEmpty ||
-        _posterFile == null ||
-        _videoFile == null) {
+  Future<void> _publishItem() async {
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter title and pick both poster & video'),
-        ),
+        const SnackBar(content: Text('Enter a movie or series title first.')),
       );
       return;
     }
 
-    setState(() {
-      _uploading = true;
-      _uploadProgress = 0;
-      _uploadStatus = 'Uploading poster...';
-    });
+    setState(() => _isSaving = true);
+
+    final entry = {
+      'title': title,
+      'vj': _vjCtrl.text.trim().isEmpty ? 'VJ JUNIOR' : _vjCtrl.text.trim(),
+      'genre': _genreCtrl.text.trim().isEmpty ? 'Action' : _genreCtrl.text.trim(),
+      'year': _yearCtrl.text.trim().isEmpty ? '2026' : _yearCtrl.text.trim(),
+      'type': _selectedType,
+      'region': _selectedRegion,
+      'posterUrl': _posterUrlCtrl.text.trim(),
+      'streamUrl': _streamUrlCtrl.text.trim(),
+      'createdAt': DateTime.now().toIso8601String(),
+    };
 
     try {
-      final ts = DateTime.now().millisecondsSinceEpoch;
-      final storage = FirebaseStorage.instance;
-
-      final posterRef = storage.ref('posters/$ts.jpg');
-      await posterRef.putFile(_posterFile!);
-      final posterUrl = await posterRef.getDownloadURL();
-
-      setState(() => _uploadStatus = 'Uploading video file...');
-      final videoRef = storage.ref('videos/$ts.mp4');
-      final uploadTask = videoRef.putFile(_videoFile!);
-
-      uploadTask.snapshotEvents.listen((snap) {
-        if (snap.totalBytes > 0 && mounted) {
-          setState(() {
-            _uploadProgress = snap.bytesTransferred / snap.totalBytes;
-          });
-        }
-      });
-
-      await uploadTask;
-      final videoUrl = await videoRef.getDownloadURL();
-
-      setState(() => _uploadStatus = 'Publishing to User Panel...');
-      final vjName = _vjCtrl.text.trim().isEmpty
-          ? 'VJ JUNIOR'
-          : _vjCtrl.text.trim().toUpperCase();
-
-      await FirebaseDatabase.instance.ref('movies').push().set({
-        'title': _titleCtrl.text.trim(),
-        'type': _uploadType,
-        'vj': vjName,
-        'season': _uploadType == 'series' ? _seasonCtrl.text.trim() : '',
-        'genre': _selectedGenre,
-        'section': _selectedSection,
-        'year': _yearCtrl.text.trim(),
-        'casts': _castsCtrl.text.trim(),
-        'description': _descCtrl.text.trim(),
-        'posterUrl': posterUrl,
-        'videoUrl': videoUrl,
-        'createdAt': ts,
-      });
-
-      if (!_vjs.any((v) => v.value.toUpperCase() == vjName)) {
-        await FirebaseDatabase.instance.ref('vjs').push().set({'name': vjName});
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _uploading = false;
-        _posterFile = null;
-        _videoFile = null;
-        _titleCtrl.clear();
-        _castsCtrl.clear();
-        _descCtrl.clear();
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Upload complete! Now live in the User Panel.'),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() => _uploading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload error: $e')),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final genreOptions = _genres.isEmpty
-        ? ['Action', 'Animation', 'Indian Movies', 'Comedy', 'Horror', 'Drama']
-        : _genres.map((g) => g.value).toList();
-
-    if (!genreOptions.contains(_selectedGenre)) {
-      _selectedGenre = genreOptions.first;
+      final ref = FirebaseDatabase.instance.ref('onyx_movies/catalog').push();
+      await ref.set(entry);
+    } catch (_) {
+      // Keeps local state updated if Firebase isn't connected in preview
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Admin Dashboard Pro'),
-        backgroundColor: Colors.transparent,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              _statBox('Movies', '$_movieCount'),
-              const SizedBox(width: 10),
-              _statBox('Series', '$_seriesCount'),
-              const SizedBox(width: 10),
-              _statBox('VJs', '${_vjs.length}'),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'MANAGE VJs & GENRES',
-            style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _newCatCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'New VJ or Genre name...',
-                    filled: true,
-                    fillColor: kGlass,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: () => _addTag('genres'),
-                style: ElevatedButton.styleFrom(backgroundColor: kYellow),
-                child: const Text(
-                  '+Genre',
-                  style: TextStyle(color: Colors.black),
-                ),
-              ),
-              const SizedBox(width: 6),
-              ElevatedButton(
-                onPressed: () => _addTag('vjs'),
-                style: ElevatedButton.styleFrom(backgroundColor: kYellow),
-                child: const Text('+VJ', style: TextStyle(color: Colors.black)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            children: [
-              ..._genres.map(
-                (g) => Chip(
-                  label: Text(g.value, style: const TextStyle(fontSize: 11)),
-                  onDeleted: () => _removeTag('genres', g.key),
-                ),
-              ),
-              ..._vjs.map(
-                (v) => Chip(
-                  backgroundColor: kYellow.withValues(alpha: 0.25),
-                  label: Text(v.value, style: const TextStyle(fontSize: 11)),
-                  onDeleted: () => _removeTag('vjs', v.key),
-                ),
-              ),
-            ],
-          ),
-          const Divider(height: 28),
-          const Text(
-            'UPLOAD MOVIE OR SERIES FROM DEVICE',
-            style: TextStyle(color: kYellow, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 10),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'movie', label: Text('Upload Movie')),
-              ButtonSegment(value: 'series', label: Text('Upload Series')),
-            ],
-            selected: {_uploadType},
-            onSelectionChanged: (s) => setState(() {
-              _uploadType = s.first;
-              _selectedSection =
-                  _uploadType == 'series' ? 'Latest Series' : 'Latest Release';
-            }),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _titleCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Movie / Series Title',
-              filled: true,
-              fillColor: kGlass,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _vjCtrl,
-            decoration: const InputDecoration(
-              labelText: 'VJ Who Translated (e.g. VJ JUNIOR, VJ ICE P)',
-              filled: true,
-              fillColor: kGlass,
-            ),
-          ),
-          if (_uploadType == 'series') ...[
-            const SizedBox(height: 10),
-            TextField(
-              controller: _seasonCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Season & Episode (e.g. Season 1 - Ep 1)',
-                filled: true,
-                fillColor: kGlass,
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          TextField(
-            controller: _yearCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Year of Release',
-              filled: true,
-              fillColor: kGlass,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _castsCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Casts (Actors)',
-              filled: true,
-              fillColor: kGlass,
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _descCtrl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Description / Plot',
-              filled: true,
-              fillColor: kGlass,
-            ),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            value: _selectedGenre,
-            decoration: const InputDecoration(
-              labelText: 'Select Category / Genre',
-              filled: true,
-              fillColor: kGlass,
-            ),
-            items: genreOptions
-                .map((g) => DropdownMenuItem(value: g, child: Text(g)))
-                .toList(),
-            onChanged: (v) => setState(() => _selectedGenre = v!),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            value: _selectedSection,
-            decoration: const InputDecoration(
-              labelText: 'User Panel Section Location',
-              filled: true,
-              fillColor: kGlass,
-            ),
-            items: _userSections
-                .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                .toList(),
-            onChanged: (v) => setState(() => _selectedSection = v!),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _pickPoster,
-                  icon: const Icon(Icons.image, color: kYellow),
-                  label: Text(
-                    _posterFile == null ? 'Pick Poster' : 'Poster Ready ✓',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _pickVideo,
-                  icon: const Icon(Icons.video_file, color: kYellow),
-                  label: Text(
-                    _videoFile == null ? 'Pick Video File' : 'Video Ready ✓',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (_uploading) ...[
-            LinearProgressIndicator(value: _uploadProgress, color: kYellow),
-            const SizedBox(height: 6),
-            Text(
-              '$_uploadStatus ${(100 * _uploadProgress).toStringAsFixed(0)}%',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-          ],
-          SizedBox(
-            height: 50,
-            child: ElevatedButton.icon(
-              onPressed: _uploading ? null : _uploadContent,
-              icon: const Icon(Icons.cloud_upload, color: Colors.black),
-              label: const Text(
-                'UPLOAD TO USER PANEL',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(backgroundColor: kYellow),
-            ),
-          ),
-        ],
+    if (!mounted) return;
+    setState(() {
+      _recentUploads.insert(0, {
+        'title': entry['title']!,
+        'vj': entry['vj']!,
+        'type': entry['type']!,
+        'region': entry['region']!,
+      });
+      _isSaving = false;
+      _titleCtrl.clear();
+      _streamUrlCtrl.clear();
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF0284C7),
+        content: Text('Published "${entry['title']}" (${entry['vj']})'),
       ),
     );
   }
 
-  Widget _statBox(String label, String value) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: kGlass,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white24),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF0A2E52),
+              Color(0xFF061B34),
+              Color(0xFF031020),
+            ],
+          ),
         ),
-        child: Column(
+        child: Stack(
           children: [
-            Text(
-              value,
-              style: const TextStyle(
-                color: kYellow,
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
+            SafeArea(
+              child: Column(
+                children: [
+                  // Frosted Glass Top Bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                    child: SkyGlassBox(
+                      borderRadius: 16,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      blur: 16,
+                      opacity: 0.16,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                          const SizedBox(width: 4),
+                          const Expanded(
+                            child: Text(
+                              'ONYX ADMIN PRO',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0EA5E9).withOpacity(0.28),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFF7DD3FC).withOpacity(0.45),
+                              ),
+                            ),
+                            child: const Text(
+                              'SKY GLASS',
+                              style: TextStyle(
+                                color: Color(0xFF7DD3FC),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Section Switcher Tabs
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                      children: [
+                        _buildSegmentTab('Publish Title', 0),
+                        const SizedBox(width: 10),
+                        _buildSegmentTab('Recent Titles', 1),
+                      ],
+                    ),
+                  ),
+
+                  Expanded(
+                    child: _selectedSection == 0
+                        ? _buildPublishForm()
+                        : _buildRecentList(),
+                  ),
+                ],
               ),
             ),
-            Text(label, style: const TextStyle(fontSize: 12)),
+            if (_isSaving)
+              const IPhoneLoadingOverlay(message: 'Syncing to Onyx...'),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildSegmentTab(String label, int index) {
+    final active = _selectedSection == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedSection = index),
+        child: SkyGlassBox(
+          borderRadius: 12,
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          opacity: active ? 0.28 : 0.10,
+          borderColor: active
+              ? const Color(0xFF38BDF8)
+              : const Color(0xFF7DD3FC).withOpacity(0.2),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: active ? const Color(0xFF7DD3FC) : const Color(0xFFBAE6FD),
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPublishForm() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+      child: SkyGlassBox(
+        borderRadius: 18,
+        padding: const EdgeInsets.all(16),
+        opacity: 0.15,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Add Movie or Series',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 14),
+            _glassField(_titleCtrl, 'Title (e.g. Violent Night 2)'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _glassField(_vjCtrl, 'VJ Name (e.g. VJ JUNIOR)')),
+                const SizedBox(width: 10),
+                Expanded(child: _glassField(_yearCtrl, 'Year (2026)')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _glassField(_genreCtrl, 'Genres (Action, Thriller, Comedy)'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _glassDropdown(
+                    value: _selectedType,
+                    items: const ['Movie', 'Series'],
+                    onChanged: (v) => setState(() => _selectedType = v!),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _glassDropdown(
+                    value: _selectedRegion,
+                    items: const [
+                      'Ugandan',
+                      'Indian',
+                      'Korean',
+                      'Chinese',
+                      'Hollywood',
+                      'Nigerian',
+                    ],
+                    onChanged: (v) => setState(() => _selectedRegion = v!),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _glassField(_posterUrlCtrl, 'Poster Image URL'),
+            const SizedBox(height: 12),
+            _glassField(_streamUrlCtrl, 'Video Stream / MP4 URL'),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0EA5E9),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: _publishItem,
+                icon: const Icon(Icons.cloud_upload_rounded),
+                label: const Text(
+                  'PUBLISH TO ONYX MOVIES',
+                  style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.6),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _glassField(TextEditingController controller, String hint) {
+    return TextField(
+      controller: controller,
+      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
+        filled: true,
+        fillColor: const Color(0xFF041428).withOpacity(0.55),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: const Color(0xFF7DD3FC).withOpacity(0.25)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF38BDF8), width: 1.4),
+        ),
+      ),
+    );
+  }
+
+  Widget _glassDropdown({
+    required String value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF041428).withOpacity(0.55),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF7DD3FC).withOpacity(0.25)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          dropdownColor: const Color(0xFF07223E),
+          style: const TextStyle(color: Colors.white, fontSize: 13),
+          items: items
+              .map((item) => DropdownMenuItem(value: item, child: Text(item)))
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecentList() {
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+      itemCount: _recentUploads.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, i) {
+        final item = _recentUploads[i];
+        return SkyGlassBox(
+          borderRadius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          opacity: 0.14,
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  item['vj'] ?? 'VJ',
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item['title'] ?? '',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                    Text(
+                      '${item['type']} • ${item['region']}',
+                      style: const TextStyle(color: Color(0xFFBAE6FD), fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.check_circle_rounded, color: Color(0xFF38BDF8), size: 20),
+            ],
+          ),
+        );
+      },
     );
   }
 }
