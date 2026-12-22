@@ -239,7 +239,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                     fit: StackFit.expand,
                     children: [
                       Image.network(item.posterUrl, fit: BoxFit.cover),
-                      Container(color: const Color(0xFF031122).withOpacity(0.45)),
+                      Container(color: const Color(0xFF031122).withValues(alpha: 0.45)),
                       const Center(
                         child: CupertinoActivityIndicator(
                           radius: 16,
@@ -360,10 +360,10 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
         child: Container(
           padding: const EdgeInsets.only(top: 8, bottom: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF07223E).withOpacity(0.72),
+            color: const Color(0xFF07223E).withValues(alpha: 0.72),
             border: Border(
               top: BorderSide(
-                color: const Color(0xFF7DD3FC).withOpacity(0.25),
+                color: const Color(0xFF7DD3FC).withValues(alpha: 0.25),
                 width: 0.8,
               ),
             ),
@@ -432,9 +432,9 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [
-                                const Color(0xFF061B34).withOpacity(0.55),
-                                const Color(0xFF0A2E52).withOpacity(0.18),
-                                const Color(0xFF061B34).withOpacity(0.95),
+                                const Color(0xFF061B34).withValues(alpha: 0.55),
+                                const Color(0xFF0A2E52).withValues(alpha: 0.18),
+                                const Color(0xFF061B34).withValues(alpha: 0.95),
                               ],
                             ),
                           ),
@@ -535,7 +535,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                           Container(
                             padding: const EdgeInsets.all(6),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF38BDF8).withOpacity(0.22),
+                              color: const Color(0xFF38BDF8).withValues(alpha: 0.22),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: const Text(
@@ -619,7 +619,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                         decoration: BoxDecoration(
                           color: active
                               ? const Color(0xFF38BDF8)
-                              : Colors.white.withOpacity(0.35),
+                              : Colors.white.withValues(alpha: 0.35),
                           borderRadius: BorderRadius.circular(4),
                         ),
                       );
@@ -703,10 +703,10 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF0284C7).withOpacity(0.92),
+                                  color: const Color(0xFF0284C7).withValues(alpha: 0.92),
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(
-                                    color: const Color(0xFF7DD3FC).withOpacity(0.5),
+                                    color: const Color(0xFF7DD3FC).withValues(alpha: 0.5),
                                     width: 0.6,
                                   ),
                                 ),
@@ -814,7 +814,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                     opacity: isSelected ? 0.32 : 0.12,
                     borderColor: isSelected
                         ? const Color(0xFF38BDF8)
-                        : const Color(0xFF7DD3FC).withOpacity(0.22),
+                        : const Color(0xFF7DD3FC).withValues(alpha: 0.22),
                     child: Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1134,7 +1134,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
                   height: 68,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFF0EA5E9).withOpacity(0.18),
+                    color: const Color(0xFF0EA5E9).withValues(alpha: 0.18),
                     border: Border.all(color: const Color(0xFF38BDF8), width: 2),
                   ),
                   child: const Icon(Icons.person_rounded, size: 38, color: Color(0xFF38BDF8)),
@@ -1315,7 +1315,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: const Color(0xFF38BDF8).withOpacity(0.16),
+              color: const Color(0xFF38BDF8).withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(icon, color: const Color(0xFF38BDF8), size: 20),
@@ -1351,7 +1351,7 @@ class _OnyxUserPanelState extends State<OnyxUserPanel> {
             Container(
               padding: const EdgeInsets.all(9),
               decoration: BoxDecoration(
-                color: const Color(0xFF38BDF8).withOpacity(0.15),
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(icon, color: titleColor, size: 20),
