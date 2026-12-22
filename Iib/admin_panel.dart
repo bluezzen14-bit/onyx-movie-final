@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'main.dart';
@@ -11,7 +10,7 @@ class OnyxAdminPanel extends StatefulWidget {
 }
 
 class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
-  int _selectedSection = 0; // 0: Publish Content, 1: Catalog & VJs
+  int _selectedSection = 0; // 0: Publish Content, 1: Recent Titles
   bool _isSaving = false;
 
   final _titleCtrl = TextEditingController();
@@ -129,7 +128,6 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
             SafeArea(
               child: Column(
                 children: [
-                  // Frosted Glass Top Bar
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
                     child: SkyGlassBox(
@@ -157,10 +155,10 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0EA5E9).withOpacity(0.28),
+                              color: const Color(0xFF0EA5E9).withValues(alpha: 0.28),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                color: const Color(0xFF7DD3FC).withOpacity(0.45),
+                                color: const Color(0xFF7DD3FC).withValues(alpha: 0.45),
                               ),
                             ),
                             child: const Text(
@@ -176,8 +174,6 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
                       ),
                     ),
                   ),
-
-                  // Section Switcher Tabs
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: Row(
@@ -188,7 +184,6 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
                       ],
                     ),
                   ),
-
                   Expanded(
                     child: _selectedSection == 0
                         ? _buildPublishForm()
@@ -216,7 +211,7 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
           opacity: active ? 0.28 : 0.10,
           borderColor: active
               ? const Color(0xFF38BDF8)
-              : const Color(0xFF7DD3FC).withOpacity(0.2),
+              : const Color(0xFF7DD3FC).withValues(alpha: 0.2),
           child: Center(
             child: Text(
               label,
@@ -323,11 +318,11 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
         hintText: hint,
         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
         filled: true,
-        fillColor: const Color(0xFF041428).withOpacity(0.55),
+        fillColor: const Color(0xFF041428).withValues(alpha: 0.55),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: const Color(0xFF7DD3FC).withOpacity(0.25)),
+          borderSide: BorderSide(color: const Color(0xFF7DD3FC).withValues(alpha: 0.25)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -345,9 +340,9 @@ class _OnyxAdminPanelState extends State<OnyxAdminPanel> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF041428).withOpacity(0.55),
+        color: const Color(0xFF041428).withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF7DD3FC).withOpacity(0.25)),
+        border: Border.all(color: const Color(0xFF7DD3FC).withValues(alpha: 0.25)),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
