@@ -9,7 +9,7 @@ void main() async {
   try {
     await Firebase.initializeApp();
   } catch (_) {
-    // Runs in preview/offline mode if Firebase isn't initialized yet
+    // Runs safely if Firebase isn't configured yet
   }
   runApp(const OnyxMoviesApp());
 }
@@ -71,12 +71,12 @@ class SkyGlassBox extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                const Color(0xFF38BDF8).withOpacity(opacity + 0.06),
-                const Color(0xFF0284C7).withOpacity(opacity * 0.7),
+                const Color(0xFF38BDF8).withValues(alpha: opacity + 0.06),
+                const Color(0xFF0284C7).withValues(alpha: opacity * 0.7),
               ],
             ),
             border: Border.all(
-              color: borderColor ?? const Color(0xFF7DD3FC).withOpacity(0.28),
+              color: borderColor ?? const Color(0xFF7DD3FC).withValues(alpha: 0.28),
               width: 1,
             ),
           ),
@@ -95,7 +95,7 @@ class IPhoneLoadingOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF031122).withOpacity(0.45),
+      color: const Color(0xFF031122).withValues(alpha: 0.45),
       child: Center(
         child: SkyGlassBox(
           borderRadius: 20,
